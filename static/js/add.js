@@ -58,7 +58,6 @@ function adBuild(){
  $('#adpv')._h=null;$('#adft')._h=null;draw();adBody();adUpdate()}
 function openAdd(){if(AD.res||!AD.built){AD.res=null;adBuild()}else adUpdate();openDlg(D1);
   const k='leads/phones';if(!C.has(k)||C.get(k).x)fetchC(k).then(()=>{if(D1.open&&!AD.res)adUpdate()}).catch(()=>{});
- if(!C.has(k))fetchC(k).then(()=>{if(D1.open&&!AD.res)adUpdate()}).catch(()=>{});
  const f=D1.querySelector('input[data-f],textarea');f&&f.focus({preventScroll:true})}
 function adRemove(sent,L0){if(!sent.size)return;
  if(AD.m=='m'){const s=new Set([...sent].map(e=>e.src));AD.rows=AD.rows.filter((r,i)=>!s.has(i));if(!AD.rows.length)AD.rows.push({})}
@@ -73,4 +72,3 @@ async function adGo(){if(AD.busy)return;AD.L=entries();annotate(AD.L);const L0=A
  if(sent.size){afterMut();INIT.leads&&loadLeads()}
  if(!failed){agg.skipped=Math.max(0,L0.length-sent.size);AD.res=agg;toast(`Added ${agg.added}, updated ${agg.updated}`+(agg.warnings.length?`, ${agg.warnings.length} warning(s)`:''));adBuild()}
  else{adBody();$('#adft')._h=null;adUpdate()}}
-

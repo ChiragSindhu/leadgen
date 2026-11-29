@@ -4,7 +4,7 @@ const sendSkel=()=>`<div class="glass focus"><div class="pager">${sk('40px','42p
  <div class="lbl">Message you will send</div>${sk('92%','86px','display:block;margin-left:auto;border-radius:18px')}<div class="steps">${[1,2,3].map(()=>`<div class="stp">${sk('30px','30px','border-radius:50%;display:block;margin:0 auto 6px')}${sk('64px','11px')}</div>`).join('')}</div>${sk('100%','52px','display:block;border-radius:14px')}</div>`;
 function shSend(){$('#p-send').innerHTML=head('Send','Three taps per lead')+`<div class="glass pad" style="margin-bottom:14px;padding:14px 18px"><div class="top" style="margin:0"><b>Sent today</b><span class="sub" id="sn">${sk('64px','14px')}</span></div><div class="bar"><i id="sb" style="width:0"></i></div></div><div id="sq">${sendSkel()}</div>`}
 function onQueue(q){const pid=Q[qi]&&Q[qi].id;QM=q;Q=q.items||[];const k=pid==null?-1:Q.findIndex(x=>x.id===pid);qi=k>=0?k:(qi>=Q.length?0:qi);QM.loaded=1;drawSend()}
-let SV=null,SJV=-1,SHOWN=null;const STG=new Map(),BL=new Map(),stg=id=>STG.get(id)||0;
+let SV=null,SJV=-1,SHOWN=null;const STG=new Map(),BL=new Map(),stg=id=>STG.get(String(id))||0;
 
 async function pollSend(sig){const j=await api('send/job?v='+SJV,'GET',null,{signal:sig});if(!j)return !!(SV&&SV.running);
  SJV=j.v;const was=SV&&SV.running,fl=SV&&j.last&&j.last!==SV.last;j.t0=(SV&&SV.t0)||Date.now();SV=j;
@@ -20,7 +20,7 @@ const runCard=j=>`<div class="glass focus cin"><div class="who"><div class="av p
  <div class="grid" style="margin:14px 0 0;grid-template-columns:repeat(auto-fit,minmax(78px,1fr))">${[['Sent',j.sent||0],['Failed',j.failed||0],['Unconfirmed',j.unconfirmed||0],['Left',Math.max(0,(j.total||0)-(j.done||0))]].map(x=>`<div><b style="font-size:22px">${x[1]}</b><div class="sub">${x[0]}</div></div>`).join('')}</div>
  <div class="acts" style="margin-top:16px"><button class="btn soft" data-a="go" data-v="runs">${ic('history')}Live log</button><button class="btn ghost" data-a="stopsend" ${j.stop?'disabled':''}>${ic('square')}${j.stop?'Stopping...':'Stop'}</button></div></div>`;
 
-function drawSend(){const q=QM,l=Q[qi],ready=WS=='ready',hm=mon().length,run=SV&&SV.running,bz=!!BUSY&&!run;
+function drawSend(){if(!$('#sn'))return;const q=QM,l=Q[qi],ready=WS=='ready',hm=mon().length,run=SV&&SV.running,bz=!!BUSY&&!run;
  $('#sn').textContent=`${q.used+(run?SV.sent||0:0)} of ${q.limit}`;$('#sb').style.width=(q.limit?Math.min(100,(q.used+(run?SV.sent||0:0))/q.limit*100):0)+'%';
   if(!run&&!QM.loaded)return;
  if(run){paint($('#sq'),runCard(SV));return}
@@ -71,7 +71,7 @@ function shareMedia(id){            // intentionally NOT async: no await may hap
  if(MWP)return;
  if(!mrdy()){warmMedia();return toast('Loading your media again...')}
  if(ms.some(m=>!BL.get(m.id)||!BL.get(m.id).size)){ms.forEach(m=>BL.delete(m.id));warmMedia();return toast('A file did not load fully. Reloading it...')}
- const files=ms.map(m=>new File([BL.get(m.id)],m.name||m.id,{type:m.type})),done=()=>{STG.set(id,2);drawIf()};
+ const files=ms.map(m=>new File([BL.get(m.id)],m.name||m.id,{type:m.type})),done=()=>{STG.set(String(id),2);drawIf()};
  if(navigator.canShare&&navigator.canShare({files})){
   navigator.share({files}).then(()=>{toast('Shared. Pick WhatsApp and the same chat.');done()})
    .catch(e=>{if(e&&e.name=='AbortError')return;dlFiles(files);done()})      // share refused: fall back to saving the files
@@ -83,4 +83,3 @@ async function mark(id,o){const i=Q.findIndex(x=>String(x.id)==id),it=Q[i];
   toast(o=='messaged'?'Marked as sent':'Updated',async()=>{try{await api('leads/'+enc(id),'PATCH',{outreach:'new'});patchLeadCaches(id,{outreach:'new'});afterMut();swr('queue',{ttl:0,render:onQueue}).catch(()=>{})}catch(e){e&&toast(e.message)}})}
  catch(e){if(i>=0){Q.splice(i,0,it);if(o=='messaged')QM.used--;put('queue',QM);drawSend()}e&&toast(e.message);return}
  swr('queue',{ttl:0,render:onQueue}).catch(()=>{})}
-

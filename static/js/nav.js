@@ -11,9 +11,8 @@ $('nav').addEventListener('pointerover',e=>{const b=e.target.closest('button[dat
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&INIT[tab])LDR[tab]().catch(()=>{})});
 
 /* ============ dialogs ============ */
-function openDlg(d){if(!d.open)d.showModal()}
-function closeDlg(d){if(!d||!d.open||d.classList.contains('out'))return;DS++;clearTimeout(RT);d.classList.add('out');setTimeout(()=>{d.classList.remove('out');d.close()},170)}
+function openDlg(d){if(d._t){clearTimeout(d._t);d._t=0;d.classList.remove('out')}if(!d.open)d.showModal()}
+function closeDlg(d){if(!d||!d.open||d.classList.contains('out'))return;DS++;clearTimeout(RT);d.classList.add('out');d._t=setTimeout(()=>{d._t=0;d.classList.remove('out');d.close()},170)}
 [D1,D2].forEach(d=>{let dn=false;d.addEventListener('pointerdown',e=>{dn=e.target===d});d.addEventListener('click',e=>{if(dn&&e.target===d)closeDlg(d);dn=false});d.addEventListener('cancel',e=>{e.preventDefault();closeDlg(d)})});
 function showSheet(h,keep){const s=$('#pdc'),y=s.scrollTop;s.innerHTML=h;draw();s.scrollTop=keep?y:0}
 const errSheet=m=>GRAB+`<div class="empty">${ic('alert-circle')}<div>${esc(m||'Something went wrong')}</div></div><button class="btn soft block" data-a="close">Close</button>`;
-

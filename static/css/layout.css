@@ -1,33 +1,68 @@
-nav{position:fixed;z-index:20;left:16px;top:16px;bottom:16px;width:216px;padding:18px 12px;display:flex;flex-direction:column;gap:4px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;margin:2px 10px 18px;letter-spacing:-.01em}
-.logo{width:30px;height:30px;border-radius:10px;background:var(--sd);color:#fff;display:grid;place-items:center}.logo i,.logo svg{width:16px;height:16px}
-nav button{all:unset;cursor:pointer;display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:12px;color:var(--mut);font-weight:500;transition:.15s}
-nav button:hover{background:rgba(255,255,255,.6)}nav button.on{background:var(--sl);color:var(--sd);font-weight:600}
-main{margin-left:248px;padding:28px 28px 40px;max-width:1000px}
-.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;gap:12px}h1{font-size:26px;letter-spacing:-.02em;margin:0;font-weight:700}.sub{color:var(--mut);font-size:14px}
-#toast{position:fixed;inset:auto;left:50%;bottom:96px;top:auto;right:auto;margin:0;border:0;width:max-content;height:auto;overflow:visible;transform:translate(-50%,20px);background:var(--sd);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;max-width:calc(100% - 24px)}#toast.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}#toast button{all:unset;cursor:pointer;color:#ff9b8a;font-weight:700;margin-left:12px}
-dialog{border:0;padding:0;background:transparent;max-width:520px;width:calc(100% - 24px);margin:auto}dialog::backdrop{background:rgba(35,42,31,.35);backdrop-filter:blur(6px)}dialog .glass{background:rgba(250,249,244,.92);padding:20px}
-dialog.wide{max-width:640px}
-#login{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:var(--bg)}#login .glass{width:min(360px,90%);padding:26px}
+/* layout.css — mobile-first: bottom tab bar by default, sidebar from 801px */
+nav{position:fixed;z-index:60;left:10px;right:10px;bottom:calc(10px + var(--sab));
+  display:flex;flex-direction:row;justify-content:space-between;gap:2px;padding:6px;border-radius:26px;
+  background:rgba(250,249,244,.9);-webkit-backdrop-filter:blur(18px) saturate(150%);backdrop-filter:blur(18px) saturate(150%);
+  border:1px solid var(--ln);box-shadow:0 2px 4px rgba(40,55,30,.06),0 12px 30px rgba(40,55,30,.14)}
+.brand{display:none}
+nav button{all:unset;box-sizing:border-box;cursor:pointer;flex:1;min-width:0;min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  padding:6px 0;border-radius:20px;color:var(--mut);font-size:10.5px;font-weight:500;letter-spacing:0;
+  transition:background var(--fast),color var(--fast),transform var(--fast) var(--ease)}
+nav button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav button:active{transform:scale(.92)}
+nav button.on{background:var(--sage);color:var(--ink);font-weight:600}
+nav button:focus-visible{outline:2px solid var(--sage);outline-offset:-2px}
+
+main{margin:0;padding:calc(54px + var(--sat)) 16px calc(110px + var(--sab));max-width:1000px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
+h1{font-size:28px;line-height:1.1}
+.sub{color:var(--mut);font-size:14px;margin-top:2px}
+
+/* toast */
+#toast{position:fixed;inset:auto;left:50%;bottom:calc(92px + var(--sab));top:auto;right:auto;margin:0;border:0;width:max-content;height:auto;overflow:visible;
+  transform:translate(-50%,16px);background:var(--sd);color:#fff;padding:12px 18px;border-radius:var(--r-m);font-size:14px;font-weight:500;
+  opacity:0;pointer-events:none;transition:opacity var(--med),transform var(--med) var(--ease);max-width:calc(100% - 24px);box-shadow:0 8px 24px rgba(35,42,31,.3)}
+#toast.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+#toast button{all:unset;cursor:pointer;color:#ffb3a6;font-weight:700;margin-left:14px;min-height:32px}
+
+/* dialogs: bottom sheet on phones */
+dialog{border:0;padding:0;background:transparent;margin:auto 0 0;width:100%;max-width:none;max-height:92vh;max-height:92dvh;color:var(--ink)}
+dialog::backdrop{background:rgba(35,42,31,.4);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+dialog .glass{background:rgba(250,249,244,.97);padding:20px;border-radius:26px 26px 0 0;padding-bottom:calc(20px + var(--sab))}
+dialog.wide{max-width:none}
+
+#login{position:fixed;inset:0;z-index:80;display:grid;place-items:center;background:var(--bg);padding:16px}
+#login .glass{width:min(380px,100%);padding:26px}
 .mbar{display:none}
-@media(max-width:800px){
- nav{inset:auto 12px calc(12px + env(safe-area-inset-bottom)) 12px;width:auto;flex-direction:row;padding:6px;border-radius:24px;gap:2px;justify-content:space-between}.brand{display:none}
- nav button{flex:1;flex-direction:column;gap:2px;font-size:11px;padding:8px 2px;justify-content:center;align-items:center;border-radius:18px}
- main{margin:0;padding:calc(14px + env(safe-area-inset-top)) 16px 110px}h1{font-size:23px}.grid{grid-template-columns:1fr 1fr;gap:12px}
- dialog{margin:auto 0 0;width:100%;max-width:none}dialog .glass{border-radius:26px 26px 0 0;padding-bottom:calc(20px + env(safe-area-inset-bottom))}#toast{bottom:104px}}
-/* ---------- global status pill ---------- */
-.tl .u{color:#9a5b12}
 
-
-/* WhatsApp status: sits at the foot of the sidebar on desktop, a small chip top right on phones */
-#wpill{all:unset;box-sizing:border-box;cursor:pointer;position:fixed;z-index:30;left:28px;bottom:28px;width:192px;display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-radius:12px;font:500 12px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text",Arial,sans-serif;color:var(--mut);background:rgba(255,255,255,.5);border:1px solid rgba(63,77,55,.08);transition:background .15s}
-#wpill:hover{background:rgba(255,255,255,.85)}
-#wpill .dot{width:7px;height:7px;border-radius:50%;background:#58a05f;flex:none}
-#wpill .wk{color:var(--ink);font-weight:600}
+/* WhatsApp status: small chip top-right on phones */
+#wpill{all:unset;box-sizing:border-box;cursor:pointer;position:fixed;z-index:55;right:14px;top:calc(10px + var(--sat));display:flex;align-items:center;gap:6px;
+  height:32px;padding:0 12px;border-radius:99px;font:500 12px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text",Arial,sans-serif;color:var(--mut);
+  background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid var(--ln);transition:transform var(--fast) var(--ease)}
+#wpill:active{transform:scale(.95)}
+#wpill .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+#wpill .wk{display:none;color:var(--ink);font-weight:600}
 #wpill .ws{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#wpill.warn{background:#fbe6cf;color:#9a5b12;border-color:#f0cfa6}#wpill.warn .dot{background:#d98a2b}#wpill.warn .wk{color:#7a4a10}
-main{padding-top:28px}
-@media(max-width:800px){
- #wpill{left:auto;bottom:auto;right:14px;top:calc(10px + env(safe-area-inset-top));width:auto;height:26px;padding:0 10px;gap:6px;border-radius:99px;font-size:11px;background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
- #wpill .wk{display:none}
- main{padding-top:calc(44px + env(safe-area-inset-top))}}
+#wpill.warn{background:var(--amber-l);color:var(--amber-d);border-color:#f0cfa6}
+#wpill.warn .dot{background:var(--amber);animation:pl2 1.4s ease-in-out infinite}
+.tl .u{color:var(--amber-d)}
+
+/* tablet + desktop: sidebar */
+@media(min-width:801px){
+  nav{inset:16px auto 16px 16px;width:var(--navw);flex-direction:column;justify-content:flex-start;gap:4px;padding:18px 12px;border-radius:var(--r-l);
+    background:var(--glass);box-shadow:0 1px 2px rgba(40,55,30,.05),0 12px 32px rgba(40,55,30,.07)}
+  .brand{display:flex;align-items:center;gap:10px;font-family:var(--serif);font-weight:600;font-size:20px;margin:2px 10px 18px;letter-spacing:-.01em}
+  .logo{width:32px;height:32px;border-radius:11px;background:var(--sage);color:var(--ink);display:grid;place-items:center}
+  .logo i,.logo svg{width:17px;height:17px}
+  nav button{flex:none;flex-direction:row;justify-content:flex-start;gap:12px;min-height:44px;padding:0 14px;border-radius:var(--r-m);font-size:14px}
+  nav button:active{transform:scale(.97)}
+  nav button.on{background:var(--sage);color:var(--ink)}
+  @media(hover:hover){nav button:not(.on):hover{background:rgba(255,255,255,.7);color:var(--ink)}}
+  main{margin-left:calc(var(--navw) + 32px);padding:32px 32px 48px}
+  h1{font-size:34px}
+  #wpill{right:auto;top:auto;left:28px;bottom:28px;width:calc(var(--navw) - 24px);height:38px;border-radius:var(--r-m);background:rgba(255,255,255,.6)}
+  #wpill .wk{display:inline}
+  #toast{bottom:32px}
+  dialog{margin:auto;width:calc(100% - 24px);max-width:520px}
+  dialog.wide{max-width:640px}
+  dialog .glass{border-radius:var(--r-l);padding-bottom:20px}
+}

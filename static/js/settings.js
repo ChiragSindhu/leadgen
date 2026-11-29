@@ -1,6 +1,6 @@
 /* ============ SETTINGS ============ */
 const setSkel=()=>`${sk('120px','13px','display:block;margin-bottom:8px')}${sk('100%','120px','display:block;margin-bottom:14px;border-radius:12px')}${sk('90px','13px','display:block;margin-bottom:8px')}${sk('100%','44px','display:block;margin-bottom:14px;border-radius:12px')}<div class="tools" style="margin:0">${sk('120px','42px','border-radius:12px')}${sk('100px','42px','border-radius:12px')}</div>`;
-function shSet(){$('#p-set').innerHTML=head('Settings','Templates, media, limits and WhatsApp')+`<div class="glass pad" id="sf">${setSkel()}</div><div class="glass pad" id="df" style="margin-top:14px">${sk('120px','13px','display:block;margin-bottom:10px')}${sk('100%','44px','display:block;border-radius:12px')}</div><div class="glass pad" id="mf" style="margin-top:14px">${setSkel()}</div><div class="glass pad" id="wf" style="margin-top:14px">${setSkel()}</div><div class="glass pad" id="pf" style="margin-top:14px">${setSkel()}</div>`}
+function shSet(){$('#p-set').innerHTML=head('Settings','Templates, media, limits and WhatsApp')+setSeg()+`<div class="glass pad" id="sf">${setSkel()}</div><div class="glass pad" id="df" style="margin-top:14px">${sk('120px','13px','display:block;margin-bottom:10px')}${sk('100%','44px','display:block;border-radius:12px')}</div><div class="glass pad" id="mf" style="margin-top:14px">${setSkel()}</div><div class="glass pad" id="wf" style="margin-top:14px">${setSkel()}</div><div class="glass pad" id="pf" style="margin-top:14px">${setSkel()}</div>`;$('#p-set').dataset.s=SSK}
 const loadSet=()=>{paintConn();pollStatus();loadPipe();if(!C.has('queue'))fetchC('queue').then(()=>updTpl()).catch(()=>{});swr('media',{ttl:20000,render:fillMedia}).catch(()=>{});return swr('settings',{ttl:60000,render:fillSet})};
 const loadSend=()=>{swr('settings',{ttl:60000,render:()=>drawIf()}).catch(()=>{});SJV=-1;poller(pollSend,SMS,true);pollStatus();
  swr('media',{ttl:20000,render:fillMedia}).catch(()=>{});
@@ -65,7 +65,7 @@ async function delTpl(){const t=curT();if(!t||TL.items.length<2)return;if(!confi
 /* quick switch from the Send tab */
 async function useTpl(id){const old=TL.active;try{const r=await api('settings','PUT',{active:id});TL.active=r.active_template;const c=C.get('settings');c&&put('settings',Object.assign({},c.d,r));stale(/^queue/);
   toast('Now using "'+(r.templates.find(t=>t.id==id)||{}).name+'"');await swr('queue',{ttl:0,render:onQueue})}catch(e){e&&toast(e.message);drawIf()}}
-async function saveLimit(btn){const d=$('#dl').value;btn.setAttribute('disabled','');
+async function saveLimit(btn){const d=$('#dl').value;if(!(+d>=1&&+d<=2000&&Number.isInteger(+d)))return toast('Enter a limit from 1 to 2000');btn.setAttribute('disabled','');
  try{await api('settings','PUT',{daily_limit:d});const c=C.get('settings');c&&put('settings',Object.assign({},c.d,{daily_limit:d}));$('#dl').defaultValue=d;stale(/^(queue|stats)/);toast('Limit saved')}
  catch(e){e&&toast(e.message)}finally{btn.removeAttribute('disabled')}}
 
@@ -109,4 +109,3 @@ async function savePipe(btn){const o=$('#pord'),al=$('#palb');if(!o||PB)return;
  try{await api('wa/config','PUT',cfg);put('wa/config',cfg);
   o.dataset.o=cfg.order;al.defaultChecked=cfg.album;[['pstep',st],['pgap',gp],['pjit',jt]].forEach(p=>{$('#'+p[0]).defaultValue=String(p[1])});toast('Pipeline saved')}
  catch(e){e&&toast(e.message)}finally{PB=0;btn.removeAttribute('disabled')}}
-

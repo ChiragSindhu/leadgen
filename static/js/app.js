@@ -15,11 +15,11 @@ const A={
  adtab:e=>{if(AD.busy||AD.m==e.dataset.v)return;AD.m=e.dataset.v;document.querySelectorAll('#adseg button').forEach(b=>b.classList.toggle('on',b.dataset.v==AD.m));adBody();adUpdate()},
  adadd:()=>{AD.rows.push({});adRows();adUpdate();const f=document.querySelector('#adrows .brow:last-child input');f&&f.focus()},
  adrm:e=>{AD.rows.splice(+e.dataset.i,1);if(!AD.rows.length)AD.rows.push({});adRows();adUpdate()},
- adgo:()=>adGo(),admore:()=>{AD.res=null;adBuild()}};
+ adgo:()=>adGo(),admore:()=>{AD.res=null;adBuild()},more:()=>loadMore(),runmore:()=>runMore()};
 Object.assign(A,{
- wa:()=>{const l=Q[qi];if(l){STG.set(l.id,Math.max(1,stg(l.id)));setTimeout(drawSend,500)}},
+ wa:()=>{const l=Q[qi];if(l){STG.set(String(l.id),Math.max(1,stg(l.id)));setTimeout(drawSend,500)}},
  media:e=>shareMedia(e.dataset.id,e),auto:e=>{if(e.closest('dialog')){closeDlg(D2);go('send')}startSend({ids:[e.dataset.id]})},sendall:()=>openSendAll(),
- sendgo:()=>{const n=+$('#san').value;closeDlg(D2);startSend({n})},stopsend:()=>stopSend(),
+ sendgo:()=>{const i=$('#san'),mx=+i.max,n=Math.floor(+i.value);if(!(mx>=1))return toast('Daily limit reached. Try again tomorrow.');if(!(n>=1))return toast('Enter how many leads to send');closeDlg(D2);startSend({n:Math.min(n,mx)})},stopsend:()=>stopSend(),
  rmmedia:e=>rmMedia(e.dataset.id),
  tstop:()=>{const tp=$('#tp');if(!tp)return;if(/\bstop\b/i.test(tp.value))return toast('A STOP line is already there');tp.value=tp.value.replace(/\s+$/,'')+'\n\nReply STOP to opt out.';updTpl()},
  tps:e=>{TPS=e.dataset.v;updTpl()},
@@ -33,7 +33,7 @@ Object.assign(A,{
 document.addEventListener('change',e=>{const t=e.target;
  if(t.id=='mfile'){const f=[...t.files];t.value='';upMedia(f)}});
 document.addEventListener('toggle',e=>{if(e.target.id=='mdet')MO=e.target.open},true);
-document.addEventListener('change',e=>{if(e.target.id=='bst'&&e.target.value)bulk('status',e.target.value);if(e.target.id=='tsw')useTpl(e.target.value)});
+document.addEventListener('change',e=>{if(e.target.id=='bst'&&e.target.value){const v=e.target.value;e.target.value='';bulk('status',v)}if(e.target.id=='tsw')useTpl(e.target.value)});
 document.addEventListener('change',e=>{const k=e.target.dataset&&e.target.dataset.lf;if(!k)return;const v=e.target.value;LF[k]=(k=='sc'||k=='rt')?Number(v):v;lfChanged()});
 document.addEventListener('click',e=>{const el=e.target.closest('[data-a]');if(!el)return;const f=A[el.dataset.a];if(f)f(el,e)});
 document.addEventListener('change',e=>{const t=e.target;
