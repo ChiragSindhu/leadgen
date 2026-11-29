@@ -23,11 +23,39 @@ main{padding:calc(58px + var(--sat)) 18px calc(112px + var(--sab));max-width:104
 .pad{padding:20px}
 
 /* NAV — phone: square tab bar with a rule on top of the active tab */
-nav.glass{left:0;right:0;bottom:0;padding:0 0 var(--sab);border:0;border-top:var(--rule);background:var(--paper);
-  -webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none;gap:0}
-nav button{border-radius:0!important;min-height:56px;padding:8px 0;font-size:10.5px;font-weight:500;letter-spacing:.02em;
-  border-top:3px solid transparent;margin-top:-1px;background:transparent}
-nav button.on{background:transparent;color:var(--ink);font-weight:700;border-top-color:var(--sage)}
+/* NAV — selected item uses a soft sage background */
+nav.glass{
+  left:0;right:0;bottom:0;
+  padding:0 0 var(--sab);
+  border:0;
+  border-top:var(--rule);
+  background:var(--paper);
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  box-shadow:none;
+  gap:4px;
+}
+
+nav button{
+  border-radius:2px!important;
+  min-height:56px;
+  padding:8px 0;
+  font-size:10.5px;
+  font-weight:500;
+  letter-spacing:.02em;
+  border:0!important;
+  margin:0;
+  background:transparent;
+  transition:background .2s ease,color .2s ease;
+}
+
+nav button.on{
+  background:rgba(217,227,204,.65);
+  color:var(--ink);
+  font-weight:700;
+  border:0!important;
+}
+
 .brand{font-family:var(--serif)}
 .logo{background:transparent;color:var(--sage-d);width:auto;height:auto}
 
@@ -287,11 +315,41 @@ dialog::backdrop{background:rgba(35,42,31,.45);-webkit-backdrop-filter:blur(3px)
   main{margin-left:232px;padding:48px 48px 64px}
   .top{margin-bottom:28px;padding-bottom:18px}
   .pad{padding:26px}
-  nav.glass{inset:0 auto 0 0;width:232px;padding:36px 20px;border:0;border-right:var(--hair);background:transparent;gap:4px}
-  .brand{font-size:24px;font-weight:600;letter-spacing:-.02em;margin:0 8px 36px}
-  nav button{min-height:44px;padding:0 12px;font-size:13px;letter-spacing:.04em;border-top:0;margin-top:0;border-left:3px solid transparent}
-  nav button.on{border-left-color:var(--sage);font-family:var(--serif);font-size:17px;font-weight:600;border-top-color:transparent}
-  @media(hover:hover){nav button:not(.on):hover{background:transparent;color:var(--ink)}}
+  nav.glass{
+    inset:0 auto 0 0;
+    width:232px;
+    padding:36px 20px;
+    border:0;
+    border-right:var(--hair);
+    background:transparent;
+    gap:6px;
+  }
+
+  nav button{
+    min-height:46px;
+    padding:0 14px;
+    font-size:13px;
+    letter-spacing:.04em;
+    border:0!important;
+    margin:0;
+    text-align:left;
+  }
+
+  nav button.on{
+    background:rgba(217,227,204,.65);
+    color:var(--ink);
+    font-family:var(--serif);
+    font-size:17px;
+    font-weight:600;
+    border:0!important;
+  }
+
+  @media(hover:hover){
+    nav button:not(.on):hover{
+      background:rgba(225,232,216,.4);
+      color:var(--ink);
+    }
+  }
   .btn{min-height:44px}
   .stat{padding:28px 24px}.stat b{font-size:56px}
   .rsum b{font-size:40px}.rsum div{padding:20px 22px}
