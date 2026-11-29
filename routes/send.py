@@ -26,6 +26,60 @@ def rlog(rid, kind, text):
     finally: c.close()
 
 
+
+def delivery_start(rid, lid):
+    """Persist the attempt before contacting WhatsApp."""
+    c = P.db()
+    try:
+        c.execute("""
+            INSERT INTO run_deliveries
+                (run_id, lead_id, status, at)
+            VALUES (?, ?, 'sending', ?)
+        """, (rid, str(lid), P.now()))
+        c.commit()
+    finally:
+        c.close()
+
+
+def delivery_finish(rid, lid, status, error=None):
+    """Persist the result and run counters in one transaction."""
+    c = P.db()
+    try:
+        c.execute("""
+            UPDATE run_deliveries
+            SET status=?, finished_at=?, error=?
+            WHERE run_id=? AND lead_id=? AND status='sending'
+        """, (status, P.now(), error, rid, str(lid)))
+
+        # Recalculate from durable delivery records.
+        counts = c.execute("""
+            SELECT
+                SUM(CASE WHEN status IN ('sent','unconfirmed')
+                         THEN 1 ELSE 0 END) AS sent,
+                SUM(CASE WHEN status='failed'
+                         THEN 1 ELSE 0 END) AS failed
+            FROM run_deliveries
+            WHERE run_id=?
+        """, (rid,)).fetchone()
+
+        sent = counts["sent"] or 0
+        failed = counts["failed"] or 0
+
+        c.execute("""
+            UPDATE runs
+            SET added=?, changed=?
+            WHERE id=?
+        """, (sent, failed, rid))
+
+        c.commit()
+        return sent, failed
+    except Exception:
+        c.rollback()
+        raise
+    finally:
+        c.close()
+
+
 def deliver(lid, step):
     """Returns 'sent' (server-acknowledged) or 'unconfirmed'. Raises on failure."""
     c = P.db()
@@ -66,35 +120,153 @@ def send_start():
     SJ.update(running=True, stop=False, msg=label, total=len(ids), done=0, sent=0, failed=0, unconfirmed=0, current="", step="Starting", phase="Sending", run_id=rid, last=None)
     rlog(rid, "info", f"Started: {len(ids)} lead(s) queued")
 
+    
     def work():
-        sent = failed = unc = 0; err = None
+        sent = failed = unc = 0
+        err = None
+
         try:
             for i, lid in enumerate(ids):
-                if SJ.get("stop"): rlog(rid, "warn", "Stopped by you"); break
-                c = P.db(); r = c.execute("SELECT name FROM leads WHERE id=?", (lid,)).fetchone(); c.close(); name = r["name"] if r else lid
-                SJ.update(current=name, step="Starting", phase=f"Sending {i + 1} of {len(ids)}"); rlog(rid, "info", f"Sending to {name}")
+                if SJ.get("stop"):
+                    rlog(rid, "warn", "Stopped by you")
+                    break
+
+                c = P.db()
                 try:
-                    res = deliver(lid, lambda s: (SJ.update(step=s), rlog(rid, "info", f"{name}: {s}")))
+                    r = c.execute(
+                        "SELECT name FROM leads WHERE id=?", (lid,)
+                    ).fetchone()
+                finally:
+                    c.close()
+
+                name = r["name"] if r else lid
+
+                SJ.update(
+                    current=name,
+                    step="Starting",
+                    phase=f"Sending {i + 1} of {len(ids)}"
+                )
+                rlog(rid, "info", f"Sending to {name}")
+
+                try:
+                    # Record the attempt before contacting WhatsApp.
+                    delivery_start(rid, lid)
+
+                    res = deliver(
+                        lid,
+                        lambda s: (
+                            SJ.update(step=s),
+                            rlog(rid, "info", f"{name}: {s}")
+                        )
+                    )
+
+                    if res == "unconfirmed":
+                        unc += 1
+                        status = "unconfirmed"
+                        detail = (
+                            f"{name}: sent but WhatsApp never confirmed "
+                            "delivery to its server"
+                        )
+                        rlog(rid, "warn", detail)
+                    else:
+                        status = "sent"
+                        detail = f"Sent to {name} (confirmed)"
+                        rlog(rid, "info", detail)
+
                     sent += 1
-                    if res == "unconfirmed": unc += 1; rlog(rid, "warn", f"{name}: sent but WhatsApp never confirmed delivery to its server")
-                    else: rlog(rid, "info", f"Sent to {name} (confirmed)")
+
+                    # Persist this lead before moving to the next one.
+                    sent, failed = delivery_finish(
+                        rid, lid, status
+                    )
+
                 except Exception as e:
-                    failed += 1; msg = str(e) if isinstance(e, wa.WAError) else f"{type(e).__name__}: {str(e)[:150]}"
+                    msg = (
+                        str(e) if isinstance(e, wa.WAError)
+                        else f"{type(e).__name__}: {str(e)[:150]}"
+                    )
+
+                    # Record a failure only if the attempt is still
+                    # in the sending state.
+                    try:
+                        delivery_finish(
+                            rid, lid, "failed", msg
+                        )
+                        failed += 1
+                        # Re-read authoritative counts.
+                        c = P.db()
+                        try:
+                            counts = c.execute("""
+                                SELECT
+                                    SUM(CASE WHEN status IN
+                                        ('sent','unconfirmed')
+                                        THEN 1 ELSE 0 END) AS sent,
+                                    SUM(CASE WHEN status='failed'
+                                        THEN 1 ELSE 0 END) AS failed
+                                FROM run_deliveries
+                                WHERE run_id=?
+                            """, (rid,)).fetchone()
+                            sent = counts["sent"] or 0
+                            failed = counts["failed"] or 0
+                        finally:
+                            c.close()
+                    except Exception as save_error:
+                        err = f"Could not persist delivery result: {save_error}"
+                        break
+
                     rlog(rid, "warn", f"{name}: {msg}")
-                    if "not connected" in msg or "restarted" in msg: err = msg; break
-                SJ.update(done=i + 1, sent=sent, failed=failed, unconfirmed=unc, last=lid)
-        except Exception as e: err = str(e)
+
+                    if "not connected" in msg or "restarted" in msg:
+                        err = msg
+
+                SJ.update(
+                    done=i + 1,
+                    sent=sent,
+                    failed=failed,
+                    unconfirmed=unc,
+                    last=lid
+                )
+
+                if err:
+                    break
+
+        except Exception as e:
+            err = f"{type(e).__name__}: {str(e)[:200]}"
+
         finally:
             try:
                 c = P.db()
                 try:
-                    c.execute("UPDATE runs SET status=?, added=?, changed=?, finished_at=?, error=? WHERE id=?",
-                              ("failed" if err else "done", sent, failed, P.now(),
-                               err or "; ".join(x for x in (f"{failed} failed" if failed else "", f"{unc} unconfirmed" if unc else "") if x) or None, rid)); c.commit()
-                finally: c.close()
+                    c.execute("""
+                        UPDATE runs
+                        SET status=?, added=?, changed=?,
+                            finished_at=?, error=?
+                        WHERE id=?
+                    """, (
+                        "failed" if err else "done",
+                        sent,
+                        failed,
+                        P.now(),
+                        err or (
+                            f"{failed} failed" if failed else None
+                        ),
+                        rid
+                    ))
+                    c.commit()
+                finally:
+                    c.close()
+
             finally:
-                SJ.update(running=False, phase="Finished", step="", msg=f"Sent {sent}, failed {failed}" + (f", {unc} unconfirmed" if unc else ""))   # lock always released
-    threading.Thread(target=work, daemon=True).start(); return jsonify(ok=True)
+                SJ.update(
+                    running=False,
+                    phase="Finished",
+                    step="",
+                    msg=f"Sent {sent}, failed {failed}" +
+                        (f", {unc} unconfirmed" if unc else "")
+                )
+
+    threading.Thread(target=work, daemon=True).start()
+    return jsonify(ok=True)
 
 
 @bp.post("/api/send/stop")
