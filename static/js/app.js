@@ -19,7 +19,7 @@ const A={
 Object.assign(A,{
  wa:()=>{const l=Q[qi];if(l){STG.set(String(l.id),Math.max(1,stg(l.id)));setTimeout(drawSend,500)}},
  media:e=>shareMedia(e.dataset.id,e),auto:e=>{if(e.closest('dialog')){closeDlg(D2);go('send')}startSend({ids:[e.dataset.id]})},sendall:()=>openSendAll(),
- sendgo:()=>{const i=$('#san'),mx=+i.max,n=Math.floor(+i.value);if(!(mx>=1))return toast('Daily limit reached. Try again tomorrow.');if(!(n>=1))return toast('Enter how many leads to send');closeDlg(D2);startSend({n:Math.min(n,mx)})},stopsend:()=>stopSend(),
+ sendgo:()=>{const i=$('#san'),mx=+i.max;if(!(mx>=1))return toast('Daily limit reached. Try again tomorrow.');if(!i.value||!(Math.floor(+i.value)>=1))return toast('Enter how many leads to send');closeDlg(D2);startSend({n:sendN()})},
  rmmedia:e=>rmMedia(e.dataset.id),
  tstop:()=>{const tp=$('#tp');if(!tp)return;if(/\bstop\b/i.test(tp.value))return toast('A STOP line is already there');tp.value=tp.value.replace(/\s+$/,'')+'\n\nReply STOP to opt out.';updTpl()},
  tps:e=>{TPS=e.dataset.v;updTpl()},

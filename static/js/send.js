@@ -2,9 +2,23 @@
 let Q=[],qi=0,QM={items:[],used:0,limit:0};const OP=new Set();
 const sendSkel=()=>`<div class="glass focus"><div class="pager">${sk('40px','42px','border-radius:12px')}${sk('90px','16px')}${sk('40px','42px','border-radius:12px')}</div><div class="who">${sk('52px','52px','border-radius:14px')}<div style="flex:1">${sk('55%','22px','display:block;margin-bottom:6px')}${sk('35%','13px','display:block')}</div></div>
  <div class="lbl">Message you will send</div>${sk('92%','86px','display:block;margin-left:auto;border-radius:18px')}<div class="steps">${[1,2,3].map(()=>`<div class="stp">${sk('30px','30px','border-radius:50%;display:block;margin:0 auto 6px')}${sk('64px','11px')}</div>`).join('')}</div>${sk('100%','52px','display:block;border-radius:14px')}</div>`;
-function shSend(){$('#p-send').innerHTML=head('Send','Three taps per lead')+`<div class="glass pad" style="margin-bottom:14px;padding:14px 18px"><div class="top" style="margin:0"><b>Sent today</b><span class="sub" id="sn">${sk('64px','14px')}</span></div><div class="bar"><i id="sb" style="width:0"></i></div></div><div id="sq">${sendSkel()}</div>`}
+function shSend(){loadEst();$('#p-send').innerHTML=head('Send','Three taps per lead')+`<div class="glass pad" style="margin-bottom:14px;padding:14px 18px"><div class="top" style="margin:0"><b>Sent today</b><span class="sub" id="sn">${sk('64px','14px')}</span></div><div class="bar"><i id="sb" style="width:0"></i></div></div><div id="sq">${sendSkel()}</div>`}
 function onQueue(q){const pid=Q[qi]&&Q[qi].id;QM=q;Q=q.items||[];const k=pid==null?-1:Q.findIndex(x=>x.id===pid);qi=k>=0?k:(qi>=Q.length?0:qi);QM.loaded=1;drawSend()}
 let SV=null,SJV=-1,SHOWN=null;const STG=new Map(),BL=new Map(),stg=id=>STG.get(String(id))||0;
+
+/* ---- time helpers and real-timing estimate ---- */
+const fmtDur=s=>{s=Math.round(s);if(s<60)return s+' sec';const m=Math.round(s/60);if(m<60)return m+' min';const h=Math.floor(m/60),r=m%60;return h+' h'+(r?' '+r+' min':'')};
+const LARGE=200;                                   // above this, ask for an extra confirmation
+let EST={sent_avg:35,failed_avg:15,fail_rate:0,samples:0,per:35};
+async function loadEst(){try{const e=await api('send/estimate','GET');if(e&&e.per)EST=e}catch(e){}}
+const sendEta=n=>`About ${fmtDur(n*EST.per)} to complete`;
+const estNote=()=>EST.samples
+ ?`Based on your last ${EST.samples} sends: ${fmtDur(EST.sent_avg)} per sent lead, ${fmtDur(EST.failed_avg)} per failed lead${EST.fail_rate?` (${Math.round(EST.fail_rate*100)}% failed)`:''}.`
+ :'No history yet, so this uses about 35 sec per lead. It becomes accurate after your first run.';
+const eta=j=>{const left=Math.max(0,(j.total||0)-(j.done||0));
+ if(!left)return 'Finishing';
+ if(j.eta!=null)return `About ${fmtDur(j.eta)} left`;
+ const per=j.done>0?(Date.now()-j.t0)/1000/j.done:EST.per;return `About ${fmtDur(left*per)} left`};
 
 async function pollSend(sig){const j=await api('send/job?v='+SJV,'GET',null,{signal:sig});if(!j)return !!(SV&&SV.running);
  SJV=j.v;const was=SV&&SV.running,fl=SV&&j.last&&j.last!==SV.last;j.t0=(SV&&SV.t0)||Date.now();SV=j;
@@ -12,12 +26,13 @@ async function pollSend(sig){const j=await api('send/job?v='+SJV,'GET',null,{sig
  if(was&&!j.running){sendDone(j);pollStatus()}
  return j.running}
 async function startSend(body){if(BUSY)return toast(busyMsg());
- try{await api('send','POST',body);SJV=-1;SV={running:true,t0:Date.now(),sent:0,failed:0,unconfirmed:0,done:0,total:body.ids?body.ids.length:body.n,current:'',step:'Starting'};stale(/^runs/);drawSend();poller(pollSend,SMS,true);setTimeout(pollStatus,1200)}
+ try{await api('send','POST',body);SJV=-1;const tot=body.ids?body.ids.length:body.n;SV={running:true,t0:Date.now(),sent:0,failed:0,unconfirmed:0,done:0,total:tot,eta:Math.round(tot*EST.per),current:'',step:'Starting'};stale(/^runs/);drawSend();poller(pollSend,SMS,true);setTimeout(pollStatus,1200)}
  catch(e){e&&toast(e.message);pollStatus()}}
 async function stopSend(){if(SV)SV.stop=true;drawSend();try{await api('send/stop','POST');toast('Stopping after the current lead')}catch(e){if(SV)SV.stop=false;drawSend();e&&toast(e.message)}}
-const runCard=j=>`<div class="glass focus cin"><div class="who"><div class="av pulse">${ic('send')}</div><div style="min-width:0"><h2>${esc(j.current||'Starting')}</h2><div class="sub" style="display:flex;gap:8px;align-items:center"><span class="spinner"></span>${esc(j.step||'Working')}</div></div></div>
+const runCard=j=>`<div class="glass focus cin"><div class="who"><div class="av pulse">${ic('send')}</div><div style="min-width:0"><h2>${esc(j.current||'Starting')}</h2><div class="sub" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="spinner"></span>${esc(j.step||'Working')} · ${eta(j)}</div></div></div>
  <div class="bar"><i style="width:${j.total?Math.round((j.done||0)/j.total*100):0}%"></i></div>
  <div class="grid" style="margin:14px 0 0;grid-template-columns:repeat(auto-fit,minmax(78px,1fr))">${[['Sent',j.sent||0],['Failed',j.failed||0],['Unconfirmed',j.unconfirmed||0],['Left',Math.max(0,(j.total||0)-(j.done||0))]].map(x=>`<div><b style="font-size:22px">${x[1]}</b><div class="sub">${x[0]}</div></div>`).join('')}</div>
+ <div class="sub" style="margin-top:12px">Elapsed ${fmtDur((Date.now()-(j.t0||Date.now()))/1000)} · avg ${fmtDur(j.sent_avg||EST.sent_avg)} per sent${(j.failed||0)?` · ${fmtDur(j.failed_avg||EST.failed_avg)} per failed`:''}</div>
  <div class="acts" style="margin-top:16px"><button class="btn soft" data-a="go" data-v="runs">${ic('history')}Live log</button><button class="btn ghost" data-a="stopsend" ${j.stop?'disabled':''}>${ic('square')}${j.stop?'Stopping...':'Stop'}</button></div></div>`;
 
 function drawSend(){if(!$('#sn'))return;const q=QM,l=Q[qi],ready=WS=='ready',hm=mon().length,run=SV&&SV.running,bz=!!BUSY&&!run;
@@ -42,12 +57,21 @@ function drawSend(){if(!$('#sn'))return;const q=QM,l=Q[qi],ready=WS=='ready',hm=
  <p class="hint">Use the arrows to skip. Skipped leads come back around.</p>`
  :`<div class="glass empty">${ic('party-popper')}<div>${q.used>=q.limit&&q.limit?'Daily limit reached. Rest now and continue tomorrow.':'No leads ready. Use Find to get more.'}</div></div>`))}
 
-function openSendAll(){if(BUSY)return toast(busyMsg());const max=Math.min(Q.length,Math.max(0,QM.limit-QM.used),100);
+/* ---- Send all sheet ---- */
+const sendN=()=>{const el=$('#san');if(!el)return 1;const mx=+el.max||1;return Math.min(mx,Math.max(1,Math.floor(+el.value)||1))};   // use this in the "sendgo" handler: startSend({n:sendN()})
+function sendChk(){const n=sendN(),big=$('#sabig');if(big)big.style.display=n>LARGE?'flex':'none';
+ const ok=($('.ckr')||{}).checked&&(n<=LARGE||($('#sabigck')||{}).checked);const b=$('#sago');if(b)b.disabled=!ok}
+function sendUpd(){const n=sendN(),e=$('#saeta');if(e)e.textContent=sendEta(n);const d=$('#sabd');if(d)d.textContent=estNote();sendChk()}
+function openSendAll(){if(BUSY)return toast(busyMsg());const max=Math.min(Q.length,Math.max(0,QM.limit-QM.used));
  showSheet(GRAB+`<h1 style="font-size:20px">Send all automatically</h1><div class="sub">Text${mon().length?` + ${mon().length} media file(s)`:''} to each lead in the queue.</div>
- <div class="wl" style="margin-top:14px"><b>Read before you start</b><br>This drives WhatsApp Web, which is not an official sending method. WhatsApp can restrict or ban a number that messages many people who haven't contacted it. Use a number you can afford to lose.<br><br>Each lead takes about 30 to 40 seconds because of a deliberate delay, so 50 leads is roughly 30 minutes. Your server must stay on and connected. You can close this page. Progress is in Runs, and you can stop at any time.</div>
- <div class="field" style="margin-top:14px"><label>How many leads (max ${max})</label><input id="san" type="number" min="1" max="${max}" value="${Math.min(max,20)}"></div>
- <label class="ck"><input type="checkbox" onchange="$('#sago').disabled=!this.checked">I understand the risk</label>
- <div class="tools" style="margin:16px 0 0;justify-content:flex-end"><button class="btn soft" data-a="close">Cancel</button><button class="btn" id="sago" data-a="sendgo" disabled>${ic('zap')}Start sending</button></div>`);openDlg(D2)}
+ <div class="wl" style="margin-top:14px"><b>Read before you start</b><br>This drives WhatsApp Web, which is not an official sending method. WhatsApp can restrict or ban a number that messages many people who haven't contacted it. Use a number you can afford to lose.<br><br>Each lead takes time because of a deliberate delay. Your server must stay on and connected. You can close this page. Progress is in Runs, and you can stop at any time.</div>
+ <div class="field" style="margin-top:14px"><label>How many leads (max ${max})</label><input id="san" type="number" min="1" max="${max}" value="${max}" oninput="this.value=Math.min(${max},Math.max(1,Math.floor(+this.value)||1));sendUpd()">
+  <div id="saeta" style="margin-top:8px;font-weight:600">${sendEta(max)}</div><div class="sub" id="sabd" style="margin-top:2px">${estNote()}</div></div>
+ <label class="ck"><input type="checkbox" class="ckr" onchange="sendChk()">I understand the risk</label>
+ <label class="ck" id="sabig" style="display:${max>LARGE?'flex':'none'}"><input type="checkbox" id="sabigck" onchange="sendChk()">This is a very large batch (over ${LARGE}). A ban would cost me this number.</label>
+ <div class="tools" style="margin:16px 0 0;justify-content:flex-end"><button class="btn soft" data-a="close">Cancel</button><button class="btn" id="sago" data-a="sendgo" disabled>${ic('zap')}Start sending</button></div>`);openDlg(D2);
+ loadEst().then(sendUpd)}   // refresh the estimate from real history as soon as it arrives
+
 /* Why the old code failed: navigator.share() must run inside the tap's "user activation" (about 5 seconds).
    It downloaded the files first, so 4 videos took too long and the browser refused with "Must be handling a user gesture".
    Fix: download the files in the background as soon as they are known (warmMedia), and on tap call share() immediately. */
