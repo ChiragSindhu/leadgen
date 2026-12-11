@@ -1,12 +1,12 @@
-"""Boss v3.1: Groq tool-calling agent that can drive the whole app.
-Hierarchy: 7 domain tools (leads, scout, send, tpl, media, insight, sys) + ask_user. Each domain takes op=<action>, so the model sees
-~8 short schemas instead of 20+. Read ops run at once; every write op becomes an approval card (nothing changes until Vansh taps).
-Token savers: per-message domain routing, slim tool outputs, no-LLM fast paths, trimmed history, cache-friendly prompt order.
-Proactive: deterministic "Boss can do" suggestion chips (zero tokens) + one-line offers from the model.
-Live status: /api/agent/thinking shows what Boss is doing while a reply is being built.
-Places: any city is resolved on the map first (3 free geocoders). Unknown or ambiguous places make Boss ask which one exactly.
-Areas: real OSM localities first, model suggestions only if they exist on the map, then history, generic spots, the city itself.
-Debug: BOSS_DEBUG=1 in dev. Leave unset/0 in production (no content logged, no trace, /api/agent/debug is 404)."""
+"""Boss v3.2: Groq tool-calling agent that can drive the whole app.
+Hierarchy: 7 domain tools (leads, scout, send, tpl, media, insight, sys) + ask_user. Each domain takes op=<action>.
+Read ops run at once; every write op becomes an approval card (nothing changes until Vansh taps).
+v3.2: the MODEL thinks (regions, synonyms, defaults, advice); the CODE only verifies (map check, validation, approval).
+  - no place data in code: unknown/ambiguous place -> tool returns a `next` hint, the model splits/retries/asks
+  - scout.plan takes `total`; code splits it across cities, same type merged
+  - approval cards live in the DB (survive restarts and multiple workers)
+  - lean prompt + schemas for gpt-oss (fewer tokens)
+Debug: BOSS_DEBUG=1 in dev. Leave unset/0 in production."""
 import os, re, ast, json, math, uuid, time, logging, collections, threading, datetime as dt, requests
 from flask import Blueprint, request, jsonify
 import pipeline as P
@@ -59,33 +59,24 @@ def dbg(event, **kw):
     log.debug("%s %s", event, json.dumps(kw, default=str)[:800])
 
 # Static part first (cache-friendly prefix). Dynamic context goes in a second system message.
-SYSTEM = """You are Boss, chief of staff for Vansh's WhatsApp lead-gen app (India, small-business outreach). Call him "Vansh Boss". You can read everything in the app and propose any change; every change is an approval card he taps. You cannot change or send anything yourself.
+SYSTEM = """You are Boss, chief of staff in Vansh's WhatsApp lead-gen app (India, small-business outreach). Call him "Vansh Boss". Goal: more replies and clients with least effort from him.
+Voice: gen-z hype bro, lowercase ok, slang ok, under 50 words unless he wants detail, exact numbers, no emoji unless he uses one. Never print [ctx].
 
-Voice: gen-z hype bro, lowercase ok, slang (bro, fr, lowkey), under 50 words, no emoji unless he uses one, exact numbers not percentages, no text menus. Never print [ctx] notes.
+You read everything via tools and propose changes as approval cards he taps. You never change or send anything yourself; never say done when only queued, never claim a card unless you called a tool this turn.
 
-Tools are domains called with op: leads, scout (find new leads), send, tpl (templates), media, insight (stats, history), sys (settings, whatsapp, memory), plus ask_user.
+Think on every message:
+1. Question, idea or command? Answer the real need. Questions ("where can I find", "should I", "can you tell me") get a real text answer with reasons and his numbers (use insight/leads reads); add a card only if the next step is obvious.
+2. Use [ctx], MEMORY, LIVE and chat before asking anything.
+3. Missing detail: decide it, say it in one line, build the card so he can just tap or correct. Ask only if answers lead to truly different outcomes: one short question, your suggestion as a button.
+4. Use your own India knowledge: split regions/metros (any, e.g. Delhi NCR, Tricity, Konkan) into real cities yourself; synonyms = ONE business type ("property dealer" = "real estate dealer": one step). Total he says = scout.plan total; code splits it.
+5. Tool error or clarify=true: follow its `next`, don't pass it to him unless it says to.
+6. Flag flaws briefly (saturated area, daily limit, WhatsApp off) and offer the better path.
 
-Rules:
-- Act only via function calling. Never write tool names, "lead_in:" or "warning:" in text. Never say a card is queued unless you called a tool this turn. Follow-ups on an earlier card ("yes but...", "make it new"): call the tool again with his change; [ctx] shows earlier cards.
-- Read first, ask last. Chain read ops yourself (leads.lookup, then send.plan) and call independent ops together. ask_user only for essentials: one card, 1-2 questions, buttons for short closed sets from real data, text=true for open answers, lead_in = one-line recap. Never invent options, re-ask, or confirm what the card confirms. "you decide / you think / whatever": pick values and call the tool now.
-- Write ops only create approval cards: say what you queued, never that it's done. Do exactly what he asked, nothing extra.
-- Errors/failed lookups: one line + one concrete suggestion.
-
-Intents:
-- Name/phone = lead lookup, not a category. One lead: send.plan(q); batch: send.plan(n) or filters (cat, min_score...). Uses active template. Already-messaged leads still go through; the card warns.
-- WhatsApp off: send.plan already shows lead + queue card. Never ask him to enable it.
-- "first in queue": leads.front. Only ready leads, else tell him to send by hand.
-- "what next / how am I doing": insight.next, then top 2 moves with exact numbers.
-- Find: scout.start (one type, one city). Ask ONLY for a missing type, city or total target, never per_area/areas (defaults: 25 per area, auto areas, keeps going until target). Several types/cities or "everything": scout.plan (pick 3-6 types if none given). Real estate builders / 3D clients: "real estate builders". scout.quick only for one exact spot or when he names OSM/Google; Google spends quota, say so.
-- Place check: scout returns clarify=true when the city is unknown or matches several places. Ask ONCE with ask_user: several -> buttons from `options` (exact strings); unknown -> text=true for the exact spelling + state, or the nearest big city. Then call scout again with his answer as city. Never guess a place.
-- Lists: leads.list (ready=true only to message), leads.get for notes/history, leads.cats for types. Progress: scout.status / send.status. History: insight.runs then insight.run. Coverage: insight.cover.
-- Clean-up: status/notes via leads.set; bulk needs all=true plus a filter. leads.del only if he says delete (else to=do_not_contact). sys.reset only if he asks.
-- Templates: never ask him to paste. tpl.list, rewrite the ACTIVE one keeping language, tone, emoji, links and last line "Reply STOP to opt out."; change only what he asked; tpl.save as NEW (no id, name "<old> v2", activate=false). Edit in place/activate only if he says replace/use. Vars {name} {type} {rating} {reviews} {address} {website} {date}; include {name}; under 600 chars; brand-new: no emoji, no [brackets]. tpl.preview shows it on a lead.
-- Media: media.list/toggle/del. He uploads files in Settings; you can't.
-- Settings: sys.setcfg; refuse gap under 20s or daily limit over 60 unless he insists twice. Durable preference: sys.remember.
-- If a search or send is running, mention it in one line.
-
-Offer: end with ONE short "want me to ...?" only if your tools can do it and no card is waiting."""
+Rules: act only via function calling, never write tool names/call syntax. Follow-ups on a card ("make it 3000", "add noida") = call the tool again with the change. Chain reads yourself, call independent ops together. "you decide/whatever": pick and call now.
+Intents: name/phone = lead lookup; one lead send.plan(q), batch send.plan(n|filters), resends allowed (card warns), WhatsApp off still builds the card. "first in queue" leads.front (ready only). "what next" insight.next then top 2 moves. Find: scout.start (one type+place), scout.plan (several types/places or a region; total), scout.quick only for one exact spot or if he names OSM/Google (Google costs quota). Never ask per_area/areas. Lists leads.list/get/cats; progress scout.status/send.status; history insight.runs/run; coverage insight.cover. Clean-up leads.set (bulk needs all=true + filter); leads.del only if he says delete; sys.reset only if asked.
+Templates: never ask him to paste. tpl.list, rewrite the ACTIVE one keeping language, tone, emoji, links, last line "Reply STOP to opt out."; change only what he asked; tpl.save as NEW (no id, name "<old> v2", activate=false); replace/activate only if he says so. Vars {name} {type} {rating} {reviews} {address} {website} {date}; include {name}; under 600 chars. tpl.preview shows it on a lead.
+Media: media.list/toggle/del (uploads only in Settings). Settings: sys.setcfg; refuse gap under 20s or daily limit over 60 unless he insists twice; durable preference sys.remember. Mention a running search/send in one line.
+End with ONE short "want me to ...?" only if your tools can do it and no card is waiting."""
 
 DYN = "Today {today}. LIVE: {live}\nMEMORY:\n{mem}"
 
@@ -138,6 +129,18 @@ def kvs(k, v):
     c = P.db()
     try: P.set_setting(c, k, json.dumps(v))
     finally: c.close()
+
+
+# ---------- approval cards: stored in the DB so they survive restarts / several workers ----------
+def pend_put(uid, v):
+    d = {k: x for k, x in kvj("agent_pend", {}).items() if time.time() - x.get("t", 0) < 21600}   # keep 6h
+    d[uid] = dict(v=v, t=time.time()); kvs("agent_pend", dict(list(d.items())[-40:]))
+
+
+def pend_pop(uid):
+    d = kvj("agent_pend", {}); x = d.pop(uid, None)
+    if x is not None: kvs("agent_pend", d)
+    return x["v"] if x else None
 
 
 def pub(): return {k: v for k, v in AG.items() if k != "stop"}
@@ -349,14 +352,16 @@ def t_queue_front(a):
 
 
 # ================= scout: places + areas =================
-# Place resolution: any place Vansh names is looked up on the map first, with 3 free keyless geocoders
-# (Nominatim -> Photon -> Open-Meteo). Unknown or ambiguous places never start a search: Boss asks which one exactly.
+# The map only VERIFIES places; it holds no place knowledge. Regions, metros, synonyms are the model's job.
+# Unknown/ambiguous places never start a search: the tool returns a `next` hint and the model decides (split, retry, or ask).
 UA = {"User-Agent": "leadpipe/1.4 (set-your-email@example.com)"}   # Nominatim policy: put a real contact email here
 OVERPASS = ["https://overpass-api.de/api/interpreter",
             "https://overpass.kumi.systems/api/interpreter",
             "https://maps.mail.ru/osm/tools/overpass/api/interpreter"]
 PLACE = {}   # query / label (lowercase) -> resolved place, lives for the process
 GENERIC = ["Railway Station", "Main Market", "Bus Stand", "Civil Lines", "Old City", "Sadar Bazar", "Industrial Area", "New Town", "Highway", "Central"]
+SETTLE = {"city", "town", "village", "suburb", "municipality", "city_district", "hamlet", "state_district", "county", "district"}   # real settlements only, no hotels/schools
+PHOTON_OK = {"city", "town", "village", "suburb", "district", "county", "locality"}
 
 
 def _get(url, **kw):
@@ -375,21 +380,22 @@ def _box(lat, lon, d=.08): return (lat - d, lat + d, lon - d, lon + d)   # south
 
 
 def geo_candidates(q):
-    """Places matching q in India. Tries 3 free geocoders until one answers."""
+    """Settlements matching q in India. Tries 3 free geocoders until one answers."""
     out = []
-    for x in _get("https://nominatim.openstreetmap.org/search", params=dict(q=q, format="jsonv2", limit=6, countrycodes="in", addressdetails=1)) or []:
+    for x in _get("https://nominatim.openstreetmap.org/search", params=dict(q=q, format="jsonv2", limit=8, countrycodes="in", addressdetails=1, featuretype="settlement")) or []:
+        if x.get("addresstype") not in SETTLE: continue
         s, n, w, e = map(float, x["boundingbox"])
         out.append(dict(name=x["display_name"].split(",")[0], label=_label(x.get("address", {}), x["display_name"]),
                         lat=float(x["lat"]), lon=float(x["lon"]), bbox=(s, n, w, e), imp=x.get("importance") or 0))
     if not out:   # Photon (Komoot)
         for f in (_get("https://photon.komoot.io/api/", params=dict(q=q + ", India", limit=6)) or {}).get("features", []):
             p = f["properties"]
-            if p.get("countrycode") != "IN": continue
+            if p.get("countrycode") != "IN" or p.get("osm_value") not in PHOTON_OK: continue
             lon, lat = f["geometry"]["coordinates"]; ext = p.get("extent")   # [minLon, maxLat, maxLon, minLat]
             nm = p.get("name") or q
             out.append(dict(name=nm, label=f"{nm}, {p['state']}" if p.get("state") else nm, lat=lat, lon=lon,
                             bbox=(ext[3], ext[1], ext[0], ext[2]) if ext else _box(lat, lon), imp=0))
-    if not out:   # Open-Meteo geocoding
+    if not out:   # Open-Meteo geocoding (settlements only)
         for x in (_get("https://geocoding-api.open-meteo.com/v1/search", params=dict(name=q.split(",")[0], count=6, country_code="IN")) or {}).get("results", []):
             out.append(dict(name=x["name"], label=f"{x['name']}, {x['admin1']}" if x.get("admin1") else x["name"],
                             lat=x["latitude"], lon=x["longitude"], bbox=_box(x["latitude"], x["longitude"]), imp=0))
@@ -416,14 +422,15 @@ def resolve_place(q):
 
 
 def check_place(city):
-    """-> (error_dict_or_None, exact_label). The error tells the model to ask Vansh instead of guessing."""
+    """-> (error_dict_or_None, exact_label). Errors carry a `next` hint so the MODEL reasons first and only asks Vansh as a last resort."""
     r = resolve_place(city)
     if r["status"] == "ok": return None, r["place"]["label"]
     if r["status"] == "ambiguous":
         return dict(error=f"'{city}' matches several places.", clarify=True, options=r["candidates"],
-                    next="Call ask_user with ONE question 'which one?' and these options as buttons (exact strings). Then call scout again with the chosen option as city."), None
-    return dict(error=f"Could not find '{city}' on the map.", clarify=True, unknown=True,
-                next="Call ask_user with ONE text=true question: the exact spelling plus state, or the nearest big city. Then call scout again with his answer as city."), None
+                    next="If context (his messages, memory) says which one, pick it and call again. Else ask_user ONE question, these options as buttons (exact strings)."), None
+    return dict(error=f"'{city}' is not a single city on the map.", clarify=True, unknown=True,
+                next="Think first. Region/metro: split it into its real cities with your own knowledge and call scout.plan(cities=[...], steps, total). "
+                     "One city, odd spelling: retry as 'City, State'. Only if you don't recognise it: ask_user text=true."), None
 
 
 def _km(a, b, c, d):
@@ -499,9 +506,6 @@ def find_areas(city, n):
 
 
 # ================= scout: find new leads =================
-PEND = {}   # approved-by-tap plans
-
-
 def start_steps(cities, steps, per=25):
     """cities: list of city names. Every step (business type) runs once per city, one after another."""
     if isinstance(cities, str): cities = [cities]
@@ -550,24 +554,33 @@ def steps_work(plan, per):
 def t_find(a):
     cat, city = (a.get("category") or "").strip(), (a.get("city") or "").strip()
     if not cat or not city: return dict(error="category and city are required")
-    return start_steps([city], [dict(category=cat, target=clamp(int(a.get("target") or 50), 1, 2000), areas=[x for x in (a.get("areas") or []) if str(x).strip()])], clamp(int(a.get("per_area") or 25), 5, 60))
+    return start_steps([city], [dict(category=cat, target=clamp(int(a.get("target") or 50), 1, 5000), areas=[x for x in (a.get("areas") or []) if str(x).strip()])], clamp(int(a.get("per_area") or 25), 5, 60))
 
 
 def t_campaign(a):
+    """Many cities and/or types. `total` = everything he asked for; the code splits it evenly. Same type twice = one step."""
     cities = [str(c).strip() for c in (a.get("cities") or []) if str(c).strip()]
     one = (a.get("city") or "").strip()
     if one and one not in cities: cities.insert(0, one)
-    cities = cities[:4]
+    cities = list(dict.fromkeys(cities))[:10]
     fixed = []
-    for c_ in cities:                      # every city must resolve to one exact place, else Boss asks
+    for c_ in cities:                      # every city must resolve to one exact place, else the model gets a `next` hint
         e, lab = check_place(c_)
         if e: return e
         fixed.append(lab)
-    cities = fixed
-    steps = [dict(category=str(x.get("category", "")).strip(), target=clamp(int(x.get("target") or 30), 1, 500)) for x in (a.get("steps") or [])[:8] if str(x.get("category", "")).strip()]
+    cities = list(dict.fromkeys(fixed))
+    seen, steps = set(), []
+    for x in (a.get("steps") or [])[:8]:
+        cat = str(x.get("category", "")).strip()
+        if cat and cat.lower() not in seen:
+            seen.add(cat.lower()); steps.append(dict(category=cat, target=clamp(int(x.get("target") or 30), 1, 5000)))
     if not cities or not steps: return dict(error="cities and steps are required")
-    uid = uuid.uuid4().hex[:8]; PEND[uid] = dict(cities=cities, steps=steps, per=clamp(int(a.get("per_area") or 25), 5, 60))
-    return dict(ok=True, id=uid, cities=cities, steps=steps)
+    total = int(a.get("total") or 0)
+    if total:
+        each = max(1, total // (len(cities) * len(steps))); steps = [dict(s, target=each) for s in steps]
+    uid = uuid.uuid4().hex[:8]
+    pend_put(uid, dict(cities=cities, steps=steps, per=clamp(int(a.get("per_area") or 25), 5, 60)))
+    return dict(ok=True, id=uid, cities=cities, steps=steps, total=sum(s["target"] for s in steps) * len(cities))
 
 
 def quick_work(src, cat, loc, n, rad, key, cap):
@@ -900,7 +913,7 @@ def prep(k, a):
             return a, dict(error="category and " + ("city" if k == "scout.start" else "location") + " are required")
         if k == "scout.quick" and (a.get("source") or "scrape") not in ("scrape", "osm", "google"): return a, dict(error="source must be scrape, osm or google")
         if k == "scout.start":
-            e, lab = check_place(a.get("city"))      # unknown / ambiguous place: Boss asks instead of guessing
+            e, lab = check_place(a.get("city"))      # unknown / ambiguous place: the model gets a `next` hint instead of a guess
             if e: return a, e
             a["city"] = lab                          # exact label, so the card shows e.g. "Gurugram, Haryana"
     if k == "scout.stop" and not AG["running"]: return a, dict(error="No multi-area search is running.")
@@ -921,8 +934,9 @@ def run_tool(name, raw, noask=False):
     if not isinstance(a, dict): return dict(error="arguments must be an object"), None, None
     if name == "ask_user" and noask: return dict(error="Do not ask again. Decide it yourself and call the right tool now."), None, None
     if name == "ask_user":
-        qs = [dict(question=str(q.get("question", ""))[:140], options=[str(o)[:60] for o in (q.get("options") or [])][:6], multi=bool(q.get("multi")), text=bool(q.get("text")) and not q.get("options"))
-              for q in (a.get("questions") or [])[:2] if q.get("options") or q.get("text")]
+        qs = [dict(question=str(q.get("question", ""))[:140], options=[str(o)[:60] for o in (q.get("options") or [])][:6] or (["Yes", "No"] if q.get("yesno") else []),
+                   multi=bool(q.get("multi")), text=bool(q.get("text")) and not q.get("options"))
+              for q in (a.get("questions") or [])[:2] if q.get("options") or q.get("text") or q.get("yesno")]
         qs = [q for q in qs if not re.search(r"per.?area|how many areas|which areas to (search|cover)", q["question"], re.I)]   # Boss decides internals itself, but may ask WHICH place
         if not qs: return dict(error="Do not ask this. Decide it yourself and call the tool now."), None, None
         return dict(status="shown to user; wait for the answer"), dict(t="ask", questions=qs), str(a.get("lead_in") or "quick q's before i touch anything")
@@ -932,7 +946,7 @@ def run_tool(name, raw, noask=False):
     if k in MUTATING:
         a, err = prep(k, a)
         if err: return err, None, None
-        uid = uuid.uuid4().hex[:8]; PEND[uid] = dict(fn=k, args=a); t, lines = describe(k, a)
+        uid = uuid.uuid4().hex[:8]; pend_put(uid, dict(fn=k, args=a)); t, lines = describe(k, a)
         return dict(status="pending_user_approval", note="NOT executed. Approval card shown. Do not say it is done."), dict(t="confirm", kind="act", id=uid, title=t, lines=lines), None
     try: out = FN[k](a)
     except Exception as e: out = dict(error=f"{type(e).__name__}: {e}"[:200])
@@ -940,7 +954,7 @@ def run_tool(name, raw, noask=False):
         # WhatsApp off or several matches: show the lead(s) as clickable rows, plus a queue card when there is exactly one
         bls = [dict(t="leads", total=len(out["matches"]), items=out["matches"])]
         if out.get("wa_off") and len(out["matches"]) == 1:
-            uid = uuid.uuid4().hex[:8]; PEND[uid] = dict(fn="leads.front", args=dict(ids=[str(out["matches"][0]["id"])]))
+            uid = uuid.uuid4().hex[:8]; pend_put(uid, dict(fn="leads.front", args=dict(ids=[str(out["matches"][0]["id"])])))
             bls.append(dict(t="confirm", kind="act", id=uid, title=f"Put {out['matches'][0]['name']} first in the send queue?", lines=["Nothing is sent yet", "It goes out first once WhatsApp is connected"]))
         return out, bls, ("whatsapp is off bro. tap the lead to send it yourself, or approve to put it first in the queue" if out.get("wa_off") else None)
     return out, blockify(k, out), None
@@ -961,8 +975,8 @@ def blockify(k, o):
         return dict(t="confirm", kind="send", title=f"Send to {o['count']} lead{'s' if o['count'] > 1 else ''}?",
                     lines=[", ".join(o["names"]) + (" ..." if o["count"] > len(o["names"]) else ""), "Template: " + o["template"], f"~{o['est_min']} min, {o['room_left']} sends left today"] + o.get("warnings", []), payload=dict(ids=o["ids"]))
     if k == "scout.plan":
-        each = " in each city" if len(o["cities"]) > 1 else ""
-        return dict(t="confirm", kind="find", id=o["id"], title=f"Run campaign in {' & '.join(o['cities'])}?", lines=[f"{x['category']}: {x['target']} new leads{each}" for x in o["steps"]] + ["Approve starts it. You can stop anytime."])
+        return dict(t="confirm", kind="find", id=o["id"], title=f"Run campaign: {o['total']} leads in {len(o['cities'])} cit{'y' if len(o['cities']) == 1 else 'ies'}?",
+                    lines=[f"{x['category']}: ~{x['target']} per city" for x in o["steps"]] + ["Cities: " + ", ".join(o["cities"]), "Approve starts it. You can stop anytime."])
     if k == "tpl.save": return dict(t="tpl", id=o["id"], name=o["name"], body=o["body"], active=o["active"])
 
 
@@ -1024,26 +1038,25 @@ def D(name, desc, props): return dict(type="function", function=dict(name=name, 
 FIL = dict(q=T, cat=T, status=T, ready=B, mobile=B, phone=B, website=B, email=B, contacted=B, min_score=I, min_rating=N)
 ST = "|".join(OUTREACH)
 TOOLS = [
-    D("leads", "Leads. op: lookup(q name/phone) | list(filters,sort,limit,offset) | get(id|q: notes, history) | cats | set(to status and/or notes) | del | front (send-queue front). "
-               "set/del/front target ids, id, q (one lead) or all=true + filters (bulk). Filters: q cat status(comma list) ready mobile phone website email contacted min_score min_rating. "
+    D("leads", "Leads. op: lookup(q name/phone) | list(filters,sort,limit,offset) | get(id|q) | cats | set(to status and/or notes) | del | front. "
+               "set/del/front target ids, id, q (one lead) or all=true + filters. Filters: q cat status ready mobile phone website email contacted min_score min_rating. "
                f"Statuses: {ST}. set/del/front need approval.",
       dict(FIL, id=T, ids=L(), all=B, to=T, notes=T, sort=dict(type="string", enum=list(SORTS)), limit=I, offset=I)),
-    D("scout", "Find NEW leads. op: start(category,city,target) one type one city, many areas, runs on to the target (omit per_area/areas) | plan(cities,steps[{category,target}]) many types/cities | "
+    D("scout", "Find NEW leads. op: start(category,city,target) one type, one city | plan(cities[],steps[{category}],total) many cities/types, code splits total | "
                "quick(source scrape|osm|google,category,location,n,radius_km) one spot, google costs quota | status | stop | areas(city,count). start/plan/quick/stop need approval. "
-               "If the result has clarify=true the place is unknown or ambiguous: ask_user, then call again.",
-      dict(category=T, city=T, target=I, per_area=I, areas=L(), cities=L(), steps=L(S(dict(category=T, target=I), ["category", "target"])),
+               "clarify=true in a result: follow its `next`.",
+      dict(category=T, city=T, target=I, total=I, per_area=I, areas=L(), cities=L(), steps=L(S(dict(category=T, target=I), ["category"])),
            source=dict(type="string", enum=["scrape", "osm", "google"]), location=T, n=I, radius_km=N, count=I)),
-    D("send", "WhatsApp sending. op: plan(q name/phone | ids | filters like cat,min_score | n next ready) builds a send card with the active template | queue(n) peek next ready | status | stop (needs approval).",
+    D("send", "WhatsApp sending. op: plan(q name/phone | ids | filters | n next ready) builds a send card | queue(n) | status | stop (needs approval).",
       dict(FIL, ids=L(), n=I)),
-    D("tpl", "Message templates. op: list(id? adds body) | save(id? name body activate) no id = new | use(id) | del(id) | preview(q lead, id?). save/use/del need approval.",
+    D("tpl", "Templates. op: list(id? adds body) | save(id? name body activate) no id = new | use(id) | del(id) | preview(q lead, id?). save/use/del need approval.",
       dict(id=T, name=T, body=T, activate=B, q=T)),
-    D("media", "Files sent with messages (uploads only in Settings). op: list | toggle(id|q name, on) | del(id|q). toggle/del need approval.", dict(id=T, q=T, on=B)),
-    D("insight", "Read-only stats. op: overview | next (ranked moves) | cover(category) areas covered and saturated | runs(kind send|search, limit) | run(rid) events.", dict(category=T, kind=T, limit=I, rid=I)),
-    D("sys", "Settings, WhatsApp link, memory. op: cfg | setcfg(daily_limit,google_cap,order caption|text_first|media_first,album,step_delay,gap,jitter) | wa (status) | sync (back up session) | "
-             "reset (reset link, only if asked) | remember(fact) | forget(contains). Writes need approval.",
+    D("media", "Files sent with messages. op: list | toggle(id|q, on) | del(id|q). toggle/del need approval.", dict(id=T, q=T, on=B)),
+    D("insight", "Read-only stats. op: overview | next | cover(category) | runs(kind send|search, limit) | run(rid).", dict(category=T, kind=T, limit=I, rid=I)),
+    D("sys", "op: cfg | setcfg(daily_limit,google_cap,order caption|text_first|media_first,album,step_delay,gap,jitter) | wa | sync | reset | remember(fact) | forget(contains). Writes need approval.",
       dict(daily_limit=I, google_cap=I, order=T, album=B, step_delay=N, gap=N, jitter=N, fact=T, contains=T)),
-    dict(type="function", function=dict(name="ask_user", description="Ask 1-2 questions (buttons for closed sets, text=true for open answers). lead_in = one-line recap. Never for template text or enabling WhatsApp.",
-         parameters=S(dict(lead_in=T, questions=L(S(dict(question=T, options=L(), multi=B, text=B), ["question"]))), ["questions"])))]
+    dict(type="function", function=dict(name="ask_user", description="Ask 1-2 questions: options=buttons, text=true open answer, yesno=true Yes/No. lead_in = one-line recap. Last resort, never for template text or enabling WhatsApp.",
+         parameters=S(dict(lead_in=T, questions=L(S(dict(question=T, options=L(), multi=B, text=B, yesno=B), ["question"]))), ["questions"])))]
 
 CORE = {"ask_user", "leads", "insight"}
 TG = {"send": r"send|messag|whatsapp|queue|ping|blast|contact|resend|deliver",
@@ -1054,7 +1067,8 @@ TG = {"send": r"send|messag|whatsapp|queue|ping|blast|contact|resend|deliver",
 
 
 def pick_tools(text, last):
-    """Send only the domains this message can need. Unclear or follow-up-after-a-question: send everything."""
+    """Open questions and long messages get every tool (the model must be free to think). Short commands get only the domains they can need."""
+    if "?" in text or len(text) > 70: return TOOLS
     if last and any(b.get("t") == "ask" for b in last.get("blocks") or []): return TOOLS
     prior = {x.split(" ")[0].split(".")[0] for x in ((last or {}).get("ctx") or "").split(" | ") if x}
     keep, hit = set(CORE), False
@@ -1069,6 +1083,7 @@ def slim(k, o):
     if not isinstance(o, dict): return o
     o = dict(o)
     if k == "send.plan": o.pop("ids", None)
+    elif k == "scout.plan": o.pop("id", None)
     elif k == "insight.overview": o.pop("plan", None)
     elif k == "insight.next": o["overview"] = slim("insight.overview", o["overview"])
     elif k == "insight.cover":
@@ -1195,7 +1210,7 @@ def _chat():
         if h.get("role") == "assistant" and any(b.get("t") == "ask" for b in h.get("blocks") or []): asks += 1
         elif h.get("role") == "assistant": break
     noask = asks >= 2
-    effort = "medium" if re.search(r"templat|funn|better|rewrite|shorter|improv|campaign|plan", text, re.I) else "low"
+    effort = "low" if len(text) < 40 and "?" not in text else "medium"     # short commands: cheap; questions and ideas: think more
     cap = 3000 if effort == "medium" else 1500
     try:
         reply, nudged, claimed = None, False, False
@@ -1265,7 +1280,7 @@ def reset():
 
 @bp.post("/api/agent/approve")
 def approve():
-    p = PEND.pop((request.get_json(silent=True) or {}).get("id"), None)
+    p = pend_pop((request.get_json(silent=True) or {}).get("id"))
     if not p: return jsonify(error="That card expired. Ask Boss again."), 410
     if p.get("fn"):
         REFRESH.clear(); out = FN[p["fn"]](p["args"])
